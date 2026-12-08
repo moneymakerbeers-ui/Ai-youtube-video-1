@@ -7,8 +7,10 @@ from scipy.interpolate import PchipInterpolator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 W, H, FPS = 1080, 1920, 30
-MAIN = 7.0                     # the original never-pops ad
-DUR = 14.5                     # + the reveal continuation
+sys.path.insert(0, HERE)
+import timeline as TL
+MAIN = TL.MAIN                 # the original never-pops ad
+DUR = TL.DUR                   # + reveal + speed-reading sequence (from the shared timeline)
 NF = int(round(FPS * DUR))
 NF_MAIN = int(round(FPS * MAIN))
 SS = 1.5                       # supersample factor of the working canvas
@@ -434,9 +436,8 @@ def render_main(t):
 # CONTINUATION (7.0 s -> 14.5 s): on-screen question, then the scene turns into
 # simple computer shapes at the words "doesn't exist at all?"
 # =====================================================================================
-T_TXT1, T_TXT2, T_REV = 7.15, 10.55, 11.25     # text line 1, line 2a, line 2b + reveal
-T_VEC = T_REV + 0.30                            # pixelation done -> vector shapes resolve
-T_PRIM = 12.55                                  # shapes separate into primitives
+T_REV, T_VEC, T_PRIM = TL.T_REV, TL.T_VEC, TL.T_PRIM   # reveal, vectors resolve, primitives
+T_ZOOM0, T_ZOOM1, T_RSVP = TL.T_ZOOM0, TL.T_ZOOM1, TL.T_RSVP
 TXT_FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 60)
 TXT_W, TXT_CX, TXT_Y0, TXT_LH = 880, 540, 196, 76
 INK = np.array([20, 20, 20], np.float32)
@@ -475,9 +476,7 @@ def _text_block(img, lines, y0, color, alpha, rise):
     reg[:] = reg * (1 - m[..., None]) + color * m[..., None]
 
 # phrase-by-phrase caption: each phrase replaces the previous one (fast, but readable: >= 0.6 s each)
-PHRASES = [(7.40, "Did you know"), (8.05, "you've been watching"), (8.70, "this balloon"),
-           (9.30, "about to pop"), (9.90, "for 7 seconds\u2026"), (10.55, "\u2026while this balloon"),
-           (T_REV, "doesn't exist at all?")]
+PHRASES = list(zip(TL.PHRASE_TIMES, TL.PHRASE_TEXT)) + [(T_REV, "doesn't exist at all?")]
 PH_FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 80)
 PH_LH, PH_CY, PH_W = 98, 400, 940
 T_IN, T_OUT = 0.10, 0.07
@@ -494,11 +493,11 @@ def _phrase_layer(text):
 _PH_CACHE = {}
 def draw_texts(img, t):
     for k, (t0, text) in enumerate(PHRASES):
-        t1 = PHRASES[k + 1][0] if k + 1 < len(PHRASES) else 1e9
+        t1 = PHRASES[k + 1][0] if k + 1 < len(PHRASES) else T_ZOOM0
         if not (t0 <= t < t1):
             continue
         e_in = 1 - (1 - min((t - t0) / T_IN, 1.0)) ** 3            # ease-out
-        e_out = smoothstep(t1 - T_OUT, t1, t)
+        e_out = smoothstep(t1 - T_OUT, t1, t) if k + 1 < len(PHRASES) else 0.0   # last one: the zoom takes it
         alpha = e_in * (1 - e_out)
         scale = 0.90 + 0.10 * e_in
         rise = 14 * (1 - e_in) - 12 * e_out
@@ -711,7 +710,200 @@ def draw_counter_blocks(img, t, a):
     reg[:] = reg * (1 - m[..., None]) + RED * m[..., None]
     return img
 
+# =====================================================================================
+# ZOOM into the red sentence, then the speed-reading (RSVP) sequence
+# =====================================================================================
+ZC = (W / 2, PH_CY)                              # zoom centre = centre of the red sentence
+Z_END = 3.6
+
+def zoom_scale(t):
+    p = min(max((t - T_ZOOM0) / (T_ZOOM1 - T_ZOOM0), 0.0), 1.0)
+    return 1 + (Z_END - 1) * p ** 2.2, p         # ease-in: the camera dives into the words
+
+def _scene_no_text(t):
+    img = render_vectors(t)
+    return draw_counter_blocks(img, MAIN, 1.0)
+
+def render_zoom(t):
+    """whole frame scaled about the sentence (16 sub-frame samples = motion blur); the sentence itself
+    is re-set in type at the zoomed size so it stays sharp; everything dissolves to white."""
+    base = _scene_no_text(t)
+    acc = np.zeros_like(base)
+    subs = 16                                    # dense samples: a smooth streak, not ghost copies
+    for j in range(subs):
+        s_, _ = zoom_scale(t + (j - (subs - 1) / 2) / (subs * FPS))
+        M = np.float32([[s_, 0, (1 - s_) * ZC[0]], [0, s_, (1 - s_) * ZC[1]]])
+        acc += cv2.warpAffine(base, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                              borderValue=(255, 255, 255))
+    img = acc / subs
+    s_, p = zoom_scale(t)
+    font = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', max(8, int(round(80 * s_))))
+    lines = _wrap("doesn't exist at all?", font, PH_W * s_)
+    layer = Image.new('L', (W, H), 0); d = ImageDraw.Draw(layer)
+    lh = PH_LH * s_
+    for i, ln in enumerate(lines):
+        d.text((ZC[0], ZC[1] + (i - (len(lines) - 1) / 2) * lh), ln, font=font, fill=255, anchor='mm')
+    m = np.asarray(layer, np.float32) / 255.0
+    img = img * (1 - m[..., None]) + RED * m[..., None]
+    w = smoothstep(0.40, 1.0, p)                 # gradual dissolve to white (no flash)
+    return img * (1 - w) + 255.0 * w
+
+# ---------- RSVP ----------
+FIX_X, FIX_Y = 450, 905                          # fixation point (the red letter sits here)
+GUIDE_DY, GUIDE_X0, GUIDE_X1 = 118, 110, 970
+RS_SIZE, BRAND_SIZE, END_SIZE = 124, 136, 168
+GOLD = [(0xF7, 0xE0, 0x8A), (0xC9, 0x97, 0x1C), (0x8C, 0x65, 0x10)]
+_FONTS = {}
+def _font(sz):
+    if sz not in _FONTS:
+        _FONTS[sz] = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', sz)
+    return _FONTS[sz]
+
+def _mask(text, font, x, y):
+    layer = Image.new('L', (W, 400), 0)
+    ImageDraw.Draw(layer).text((x, 200), text, font=font, fill=255, anchor='ls')
+    return np.asarray(layer, np.float32) / 255.0
+
+def _gold_fill(h, y0, y1, shine=None):
+    """vertical gold gradient (light top, deep bottom), optional moving highlight band"""
+    yy = np.clip((np.arange(h) - y0) / max(y1 - y0, 1), 0, 1)
+    g = np.array(GOLD, np.float32)
+    col = np.where(yy[:, None] < 0.55, g[0] + (g[1] - g[0]) * (yy[:, None] / 0.55),
+                   g[1] + (g[2] - g[1]) * ((yy[:, None] - 0.55) / 0.45))
+    col = np.repeat(col[:, None, :], W, 1)
+    if shine is not None:
+        xx = np.arange(W)[None, :] + 0.45 * np.arange(h)[:, None]
+        band = np.exp(-((xx - shine) / 70.0) ** 2)[..., None]
+        col = col + (255 - col) * 0.55 * band
+    return col
+
+def draw_word(img, word, orp, kind, size, alpha=1.0, centre=False, shine=None):
+    font = _font(size)
+    total = font.getlength(word)
+    if centre:
+        x0 = W / 2 - total / 2
+    else:
+        pre = font.getlength(word[:orp]); cw = font.getlength(word[orp])
+        x0 = FIX_X - pre - cw / 2
+        if x0 + total > W - 50:                   # never run off the right edge: shrink this word
+            return draw_word(img, word, orp, kind, size - 6, alpha, centre, shine)
+    ybase = FIX_Y + size * 0.36                  # baseline so the x-height sits on the fixation line
+    full = _mask(word, font, x0, 0)
+    y0 = int(round(ybase - 200))
+    reg = img[y0:y0 + 400]
+    a = full[..., None] * alpha
+    if kind in ('brand', 'end'):
+        bb = font.getbbox(word, anchor='ls')
+        col = _gold_fill(400, 200 + bb[1], 200 + bb[3], shine)
+        reg[:] = reg * (1 - a) + col * a
+        return img
+    if kind == 'number' or word.strip('.,?!').isdigit():
+        reg[:] = reg * (1 - a) + RED * a
+        return img
+    reg[:] = reg * (1 - a) + INK * a
+    red = np.clip(_mask(word[:orp + 1], font, x0, 0) - _mask(word[:orp], font, x0, 0), 0, 1)[..., None] * alpha
+    reg[:] = reg * (1 - red) + RED * red
+    return img
+
+def draw_guides(img, prog, ticks=1.0):
+    if prog <= 0:
+        return img
+    layer = Image.new('L', (W * 2, H * 2), 0); d = ImageDraw.Draw(layer)
+    half_l, half_r = (FIX_X - GUIDE_X0) * prog, (GUIDE_X1 - FIX_X) * prog
+    for yy in (FIX_Y - GUIDE_DY, FIX_Y + GUIDE_DY):
+        d.rectangle([2 * (FIX_X - half_l), 2 * yy - 2, 2 * (FIX_X + half_r), 2 * yy + 2], fill=255)
+    layer = layer.resize((W, H), Image.LANCZOS)
+    m = (np.asarray(layer, np.float32) / 255.0)[..., None]
+    img[:] = img * (1 - m) + INK * m
+    if ticks > 0:                                 # red ticks point at the fixation letter
+        tl = Image.new('L', (W * 2, H * 2), 0); d = ImageDraw.Draw(tl)
+        for yy, sgn in ((FIX_Y - GUIDE_DY, 1), (FIX_Y + GUIDE_DY, -1)):
+            ya, yb = sorted((2 * yy, 2 * (yy + sgn * 26)))
+            d.rectangle([2 * FIX_X - 4, ya, 2 * FIX_X + 4, yb], fill=255)
+        tl = tl.resize((W, H), Image.LANCZOS)
+        m = (np.asarray(tl, np.float32) / 255.0 * ticks)[..., None]
+        img[:] = img * (1 - m) + RED * m
+    return img
+
+RO_FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 92)
+RO_LAB = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 38)
+def draw_readout(img, val, alpha):
+    """live reading-speed readout, tabular digits so it does not jitter"""
+    if alpha <= 0:
+        return img
+    s = f'{int(round(val))}'
+    dw = 58.0
+    tw = dw * len(s)
+    layer = Image.new('L', (W, 260), 0); d = ImageDraw.Draw(layer)
+    x = W / 2 - tw / 2
+    for c in s:
+        d.text((x + dw / 2, 90), c, font=RO_FONT, fill=255, anchor='mm'); x += dw
+    d.text((W / 2, 178), 'WORDS PER MINUTE', font=RO_LAB, fill=255, anchor='mm')
+    m = (np.asarray(layer, np.float32) / 255.0 * alpha)[..., None]
+    reg = img[1640 - 110:1640 + 150]
+    reg[:] = reg * (1 - m) + RED * m
+    return img
+
+SCHED = TL.SCHEDULE
+F_RSVP = int(round(T_RSVP * FPS))
+F_END = SCHED[-1]['f0']
+F_BRAND = next(e['f0'] for e in SCHED if e['style'] == 'brand')
+_TARGET = np.zeros(NF + 1)
+for e in SCHED:
+    if e['wpm']:
+        _TARGET[e['f0']:e['f0'] + e['n']] = e['wpm']
+_last = SCHED[0]['wpm']
+for i in range(NF + 1):                           # pauses keep the last rate
+    if _TARGET[i] == 0: _TARGET[i] = _last
+    else: _last = _TARGET[i]
+_SHOWN = _TARGET.copy()
+for i in range(1, NF + 1):                        # count up toward the new rate over ~8 frames
+    _SHOWN[i] = _SHOWN[i - 1] + (_TARGET[i] - _SHOWN[i - 1]) * 0.28 if i > F_RSVP else _TARGET[i]
+
+def entry_at(fi):
+    for e in SCHED:
+        if e['f0'] <= fi < e['f0'] + e['n']:
+            return e
+    return SCHED[-1]
+
+def render_rsvp(fi):
+    t = fi / FPS
+    img = np.full((H, W, 3), 255.0, np.float32)
+    # guides draw in out of the fixation point during the end of the zoom, retract at the end card
+    g_in = ease_io((t - (T_ZOOM1 - 0.12)) / 0.30)
+    g_out = ease_io((fi - F_END) / 5.0) if fi >= F_END else 0.0
+    img = draw_guides(img, g_in * (1 - g_out), ticks=g_in * (1 - g_out))
+    if fi < F_RSVP:
+        return img
+    e = entry_at(fi)
+    if e['kind'] == 'end':
+        k = fi - F_END
+        a = ease_io((k - 3) / 9.0)               # after the guides have mostly retracted
+        sc_ = int(round(END_SIZE * (0.92 + 0.08 * a)))
+        shine = -300 + (k - 10) * 55 if k >= 10 else None
+        img = draw_word(img, 'Emporia', 0, 'end', sc_, a, centre=True, shine=shine)
+        # thin gold rule under the name
+        rl = 150 * ease_io((k - 9) / 12.0)
+        if rl > 1:
+            y = int(FIX_Y + 138)
+            img[y:y + 4, int(W / 2 - rl):int(W / 2 + rl)] = np.array(GOLD[1], np.float32)
+    elif e['word']:
+        size = BRAND_SIZE if e['kind'] == 'brand' else RS_SIZE
+        img = draw_word(img, e['word'], e['orp'], e['kind'], size)
+    # readout: visible during the fast part, fades through the pause before the brand
+    ra = ease_io((fi - F_RSVP) / 6.0) * (1 - ease_io((fi - (F_BRAND - 12)) / 10.0))
+    img = draw_readout(img, _SHOWN[min(fi, NF)], ra)
+    return img
+
 def render_frame_full(t):
+    if t >= T_ZOOM1 - 0.12 and int(round(t * FPS)) >= int(round((T_ZOOM1) * FPS)):
+        return np.clip(render_rsvp(int(round(t * FPS))) + 0.5, 0, 255).astype(np.uint8)
+    if t >= T_ZOOM0:
+        img = render_zoom(t)
+        g_in = ease_io((t - (T_ZOOM1 - 0.12)) / 0.30)
+        if g_in > 0:
+            img = draw_guides(img, g_in, g_in)
+        return np.clip(img + 0.5, 0, 255).astype(np.uint8)
     if t < T_REV:
         img = render_main(t)
         img = draw_counter(img, t)

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Synthesised soundtrack, 7.0 s, 48 kHz stereo: twang, whoosh, impact, drone + heartbeat, silence + latex creaks."""
-import numpy as np, os, wave
+import numpy as np, os, wave, sys
 from scipy.signal import butter, sosfilt, sosfiltfilt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import timeline as TL
 
-SR, DUR = 48000, 14.5
-T_TXT1, T_TXT2, T_REV, T_PRIM = 7.15, 10.55, 11.25, 12.55
+SR, DUR = 48000, TL.DUR
+T_REV, T_PRIM = TL.T_REV, TL.T_PRIM
 N = int(SR * DUR)
 t = np.arange(N) / SR
 rng = np.random.default_rng(7)
@@ -113,17 +115,18 @@ place(creak(0.22, 120, 160, [(820, 1.0), (1650, 0.4)], 3.5), 6.70, 1.0, 0.0)
 
 # ---------------- continuation ----------------
 # faint creaks while the question is on screen
-place(creak(0.35, 50, 110, [(600, 1.0), (1200, 0.5)], 3.0), 7.9, 1.0, -0.1)
-place(creak(0.40, 70, 130, [(680, 1.0), (1350, 0.5)], 3.4), 9.4, 1.0, 0.1)
+place(creak(0.35, 50, 110, [(600, 1.0), (1200, 0.5)], 3.0), 7.7, 1.0, -0.1)
+place(creak(0.40, 70, 130, [(680, 1.0), (1350, 0.5)], 3.4), 9.0, 1.0, 0.1)
 # soft UI tick as each text line appears
 def tick(f=2200, dur=0.05, g=0.12):
     kk = np.arange(int(dur * SR)) / SR
     return g * np.sin(2 * np.pi * f * kk) * np.exp(-kk / 0.008)
-for j, tp in enumerate((7.40, 8.05, 8.70, 9.30, 9.90, 10.55)):     # one soft tick per phrase
+for j, tp in enumerate(TL.PHRASE_TIMES):                            # one soft tick per phrase
     place(tick(2200 - 60 * j, g=0.10), tp, 1.0)
 # low swell into the reveal
-sw = (t > 9.6) & (t < T_REV)
-swell = np.sin(2 * np.pi * 55 * t) * 0.05 * np.clip((t - 9.6) / (T_REV - 9.6), 0, 1) ** 2 * sw
+T_SW = T_REV - 1.4
+sw = (t > T_SW) & (t < T_REV)
+swell = np.sin(2 * np.pi * 55 * t) * 0.05 * np.clip((t - T_SW) / (T_REV - T_SW), 0, 1) ** 2 * sw
 L += swell; R += swell
 # glitch at the reveal: bit-crushed downward sweep with stutter
 n = int(0.32 * SR); kk = np.arange(n) / SR
@@ -146,18 +149,67 @@ def blip(f, dur=0.12, g=0.18):
 place(blip(660, 0.18, 0.22), T_REV + 0.32, 1.0)
 for j, f_ in enumerate((880, 1175, 1320)):
     place(blip(f_), T_PRIM + 0.08 + 0.1 * j, 1.0, (-0.3, 0.0, 0.3)[j])
-# quiet digital hum to the end
+# quiet digital hum until the zoom
 hm = (t >= T_REV + 0.3)
 hum = (np.sin(2 * np.pi * 110 * t) + 0.5 * np.sin(2 * np.pi * 165 * t) + 0.25 * np.sin(2 * np.pi * 220 * t))
-hum *= 0.035 * np.clip((t - T_REV - 0.3) / 0.6, 0, 1) * np.clip((DUR - t) / 0.8, 0, 1) * hm
+hum *= 0.035 * np.clip((t - T_REV - 0.3) / 0.6, 0, 1) * np.clip((TL.T_ZOOM1 - t) / 0.5, 0, 1) * hm
 L += hum; R += hum
+
+# ---------------- zoom + speed reading ----------------
+FPS = TL.FPS
+SCHED = TL.SCHEDULE
+# rising whoosh into the words, soft air thump as we arrive
+place(whoosh(TL.T_ZOOM1 - TL.T_ZOOM0 + 0.08, 300, 4200, 0.9), TL.T_ZOOM0, 0.32, 0.0)
+kk = np.arange(int(0.3 * SR)) / SR
+place(lp(np.sin(2 * np.pi * np.cumsum(90 * np.exp(-kk / 0.05) + 45) / SR) * np.exp(-kk / 0.08), 500), TL.T_ZOOM1, 0.30)
+# one very soft tick per word; pitch climbs with the reading speed
+words = [e for e in SCHED if e['kind'] in ('word', 'number', 'brand')]
+for e in words:
+    t0 = e['f0'] / FPS
+    if e['style'] == 'fast':
+        f_ = 1300 + (e['wpm'] - 360) * 3.2
+        place(tick(f_, 0.03, 0.05), t0, 1.0, 0.0)
+    elif e['kind'] != 'brand':
+        place(tick(900, 0.04, 0.035), t0, 1.0, 0.0)
+# rising filtered pad under the fast part, cut dead at the pause
+pause = next(e for e in SCHED if e['kind'] == 'pause')
+p0, p1 = TL.T_RSVP, pause['f0'] / FPS
+seg = (t >= p0) & (t < p1 + 0.03)
+u = np.clip((t - p0) / (p1 - p0), 0, 1)
+pad = np.zeros(N)
+for fr, g in ((110, 1.0), (164.8, 0.7), (220, 0.6), (277.2, 0.4)):
+    ph = 2 * np.pi * np.cumsum(fr * (1 + 0.35 * u ** 2)) / SR          # pitch rises with the speed
+    pad += g * (2 * ((ph / (2 * np.pi)) % 1) - 1)                        # saw
+padf = np.zeros(N)
+i0, i1 = int(p0 * SR), int((p1 + 0.03) * SR)
+blk = 2400
+for s0 in range(i0, i1, blk):                                            # opening low-pass
+    c = 300 + 3200 * u[s0] ** 1.6
+    a_, b_ = max(s0 - 4800, 0), min(s0 + blk, i1, N)
+    padf[s0:b_] = lp(pad[a_:b_], c, 2)[s0 - a_:]
+padf *= (0.012 + 0.07 * u ** 2) * np.clip((t - p0) / 0.3, 0, 1) * np.clip((p1 + 0.03 - t) / 0.03, 0, 1) * seg
+L += padf; R += padf
+# Emporia: warm chord with a shimmer, sustained under the brand line; a second bloom on the end card
+f_brand = next(e for e in SCHED if e['kind'] == 'brand')['f0'] / FPS
+f_end = SCHED[-1]['f0'] / FPS
+def chord(t0, dur, notes, g, att=0.06):
+    n = int(dur * SR); kk = np.arange(n) / SR
+    y = sum(w * (np.sin(2 * np.pi * f * kk) + 0.25 * np.sin(4 * np.pi * f * kk + 0.3)) for f, w in notes)
+    env = np.minimum(kk / att, 1) * np.exp(-kk / (dur * 0.55)) * np.clip((dur - kk) / 0.25, 0, 1)
+    sh = sum(0.12 * np.sin(2 * np.pi * f * 4 * kk) * (0.5 + 0.5 * np.sin(2 * np.pi * 6.5 * kk + j)) for j, (f, _) in enumerate(notes[-2:]))
+    return g * (y + sh * np.exp(-kk / 0.9)) * env
+notes = [(146.83, 1.0), (220.0, 0.8), (293.66, 0.6), (369.99, 0.5), (554.37, 0.35), (659.25, 0.25)]   # Dmaj9 voicing
+place(chord(f_brand, f_end - f_brand + 0.2, notes, 0.050), f_brand, 1.0)
+place(chord(f_end, DUR - f_end, notes, 0.065, 0.12), f_end, 1.0)
+for j in range(5):                                                       # sparkle as the shine crosses
+    place(blip(1760 * 2 ** (j / 12 * 2), 0.25, 0.05), f_end + (10 + 4 * j) / FPS, 1.0, -0.4 + 0.2 * j)
 
 # master: gentle high-pass, normalise, fade the very last 15 ms so the loop point does not click
 mix = np.stack([L, R], 1)
 mix = sosfiltfilt(butter(2, 24, 'highpass', fs=SR, output='sos'), mix, axis=0)
 mix /= np.max(np.abs(mix)) + 1e-9
 mix *= 10 ** (-1.5 / 20)
-fade = np.clip((DUR - t) / 0.015, 0, 1)
+fade = np.clip((DUR - t) / 0.6, 0, 1) ** 1.5      # end card resolves to silence
 mix *= fade[:, None]
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', 'audio.wav')
 with wave.open(out, 'wb') as w:

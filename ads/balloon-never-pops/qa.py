@@ -28,6 +28,8 @@ worst_corner = 255; edge_issues = []
 for i, f in enumerate(fr):
     t = i / 30
     corners = np.concatenate([f[:40, :40].reshape(-1, 3), f[:40, -40:].reshape(-1, 3), f[-40:, :40].reshape(-1, 3), f[-40:, -40:].reshape(-1, 3)])
+    if r.T_ZOOM0 <= t < r.T_ZOOM1:               # the zoom deliberately scales the scene past the frame edges
+        continue
     grid = t >= r.T_VEC                          # reveal part: a faint canvas grid (values >= 232) is intended
     if not grid:
         worst_corner = min(worst_corner, int(corners.min()))
@@ -52,6 +54,35 @@ if zero: fails.append('counter shows zero')
 mono = all(r.counter_mm((i + 1) / 30) < r.counter_mm(i / 30) for i in range(12, 209))
 print('counter strictly decreasing:', mono)
 
+# ---- speed-reading part ----
+import timeline as TL
+min_f = min(e['n'] for e in TL.SCHEDULE if e['kind'] in ('word', 'number', 'brand'))
+max_wpm = 60 * 30 / min_f
+print(f'shortest word display: {min_f} frames -> top presentation rate {max_wpm:.0f} wpm (ceiling 600)')
+if max_wpm > 600: fails.append('reading speed above 600 wpm')
+f_rsvp = int(round(r.T_RSVP * 30))
+out_of_frame = []
+for i in range(f_rsvp, fr.shape[0]):
+    band = fr[i, 700:1110].min(2)                # rows of the word
+    cols = np.where((band < 200).any(0))[0]
+    if len(cols) and (cols.min() < 40 or cols.max() > 1040):
+        out_of_frame.append((i, int(cols.min()), int(cols.max())))
+print('RSVP frames with ink within 40 px of a side:', out_of_frame[:5], 'count', len(out_of_frame))
+if out_of_frame: fails.append('word too close to the frame edge')
+# flash safety (WCAG 2.3.1-style proxy): a "flash" = a pair of opposing changes of relative luminance
+# >= 10 % of max over >= 25 % of the frame; at most 3 per second.
+lum = (0.2126 * fr[..., 0] + 0.7152 * fr[..., 1] + 0.0722 * fr[..., 2]).astype(np.float32)[:, ::8, ::8] / 255.0
+d = np.diff(lum, axis=0)
+big_up = ((d > 0.10).mean((1, 2)) >= 0.25); big_dn = ((d < -0.10).mean((1, 2)) >= 0.25)
+ev = np.where(big_up | big_dn)[0]
+worst = 0
+for i in range(len(d)):
+    w_ = big_up[i:i + 30].sum() + big_dn[i:i + 30].sum()
+    worst = max(worst, int(w_) // 2)
+print(f'large-area luminance transitions: {len(ev)} at frames {ev[:10].tolist()}; worst flashes in any 1 s: {worst}')
+print(f'largest frame-to-frame mean luminance change: {np.abs(d.mean((1, 2))).max() * 100:.2f} % (frame {int(np.abs(d.mean((1, 2))).argmax())})')
+if worst > 3: fails.append('flash rate')
+
 # contact sheets from the delivered file
 font = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 34)
 def sheet(ts, name):
@@ -66,5 +97,7 @@ def sheet(ts, name):
     sh.save(f'{HERE}/out/{name}')
 sheet([0.3, 1.0, 2.5, 4.0, 5.8, 6.9], 'contact_sheet.png')
 if fr.shape[0] > r.NF_MAIN:
-    sheet([7.6, 8.3, 9.5, 10.7, 11.7, 14.3], 'contact_sheet_reveal.png')
+    sheet([7.5, 8.5, 9.5, 10.5, 11.0, 12.4], 'contact_sheet_reveal.png')
+    sheet([12.85, 13.5, 15.85, 18.5, 20.35, 21.7], 'contact_sheet_reading.png')
+    sheet([22.9, 23.85, 25.2, 25.6, 26.2, 27.1], 'contact_sheet_brand.png')
 print('RESULT', 'FAILED: ' + ', '.join(fails) if fails else 'PASSED (mechanical checks)')
