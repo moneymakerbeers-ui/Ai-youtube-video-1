@@ -170,7 +170,7 @@ for e in words:
         f_ = 1300 + (e['wpm'] - 360) * 3.2
         place(tick(f_, 0.03, 0.05), t0, 1.0, 0.0)
     elif e['kind'] != 'brand':
-        place(tick(900, 0.04, 0.035), t0, 1.0, 0.0)
+        place(tick(900, 0.04, 0.06), t0, 1.0, 0.0)
 # rising filtered pad under the fast part, cut dead at the pause
 pause = next(e for e in SCHED if e['kind'] == 'pause')
 p0, p1 = TL.T_RSVP, pause['f0'] / FPS
@@ -187,7 +187,7 @@ for s0 in range(i0, i1, blk):                                            # openi
     c = 300 + 3200 * u[s0] ** 1.6
     a_, b_ = max(s0 - 4800, 0), min(s0 + blk, i1, N)
     padf[s0:b_] = lp(pad[a_:b_], c, 2)[s0 - a_:]
-padf *= (0.012 + 0.07 * u ** 2) * np.clip((t - p0) / 0.3, 0, 1) * np.clip((p1 + 0.03 - t) / 0.03, 0, 1) * seg
+padf *= (0.018 + 0.10 * u ** 2) * np.clip((t - p0) / 0.3, 0, 1) * np.clip((p1 + 0.03 - t) / 0.03, 0, 1) * seg
 L += padf; R += padf
 # Emporia: warm chord with a shimmer, sustained under the brand line; a second bloom on the end card
 f_brand = next(e for e in SCHED if e['kind'] == 'brand')['f0'] / FPS
@@ -199,8 +199,8 @@ def chord(t0, dur, notes, g, att=0.06):
     sh = sum(0.12 * np.sin(2 * np.pi * f * 4 * kk) * (0.5 + 0.5 * np.sin(2 * np.pi * 6.5 * kk + j)) for j, (f, _) in enumerate(notes[-2:]))
     return g * (y + sh * np.exp(-kk / 0.9)) * env
 notes = [(146.83, 1.0), (220.0, 0.8), (293.66, 0.6), (369.99, 0.5), (554.37, 0.35), (659.25, 0.25)]   # Dmaj9 voicing
-place(chord(f_brand, f_end - f_brand + 0.2, notes, 0.050), f_brand, 1.0)
-place(chord(f_end, DUR - f_end, notes, 0.065, 0.12), f_end, 1.0)
+place(chord(f_brand, f_end - f_brand + 0.2, notes, 0.125), f_brand, 1.0)
+place(chord(f_end, DUR - f_end, notes, 0.16, 0.12), f_end, 1.0)
 for j in range(5):                                                       # sparkle as the shine crosses
     place(blip(1760 * 2 ** (j / 12 * 2), 0.25, 0.05), f_end + (10 + 4 * j) / FPS, 1.0, -0.4 + 0.2 * j)
 

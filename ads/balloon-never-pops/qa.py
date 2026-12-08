@@ -71,7 +71,8 @@ print('RSVP frames with ink within 40 px of a side:', out_of_frame[:5], 'count',
 if out_of_frame: fails.append('word too close to the frame edge')
 # flash safety (WCAG 2.3.1-style proxy): a "flash" = a pair of opposing changes of relative luminance
 # >= 10 % of max over >= 25 % of the frame; at most 3 per second.
-lum = (0.2126 * fr[..., 0] + 0.7152 * fr[..., 1] + 0.0722 * fr[..., 2]).astype(np.float32)[:, ::8, ::8] / 255.0
+sub = fr[:, ::8, ::8].astype(np.float32) / 255.0          # 1/64 of the pixels: enough for area fractions
+lum = 0.2126 * sub[..., 0] + 0.7152 * sub[..., 1] + 0.0722 * sub[..., 2]
 d = np.diff(lum, axis=0)
 big_up = ((d > 0.10).mean((1, 2)) >= 0.25); big_dn = ((d < -0.10).mean((1, 2)) >= 0.25)
 ev = np.where(big_up | big_dn)[0]
