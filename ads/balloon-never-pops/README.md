@@ -5,11 +5,10 @@ Deliverables (1080x1920, 30 fps, H.264 yuv420p BT.709, AAC 48 kHz stereo):
 - `deliverable/balloon_never_pops_9x16.mp4`: the original 7.0 s loop version (210 frames).
 
 ## The reveal (7.0-14.5 s)
-- 7.0-7.8 s the camera eases back to a reading framing; 7.15 s: "Did you know you've been watching this balloon about to pop for 7 seconds…"; 10.55 s: "…while this balloon"; 11.25 s: "doesn't exist at all?" (red).
+- 7.0-7.6 s the camera eases back to a reading framing. The question then appears phrase by phrase, each phrase replacing the last (Poppins Bold 80 px, centred at y=400, 0.10 s ease-in, 0.07 s fade-out, 0.6-0.7 s on screen each): 7.40 "Did you know" · 8.05 "you've been watching" · 8.70 "this balloon" · 9.30 "about to pop" · 9.90 "for 7 seconds…" · 10.55 "…while this balloon" · 11.25 "doesn't exist at all?" (red, stays to the end). A soft tick marks each phrase.
 - At 11.25 s the frozen photoreal frame pixelates (block size 1 -> 48 px, small RGB split, no flashes), 11.55-11.81 s it dissolves into vector shapes that draw on: the dented outline with editing nodes, a blue selection box, flat fills with the water as a straight chord, a line-and-triangle arrow, a faint canvas grid. The counter's glyphs turn into red placeholder blocks.
 - 12.55 s the shapes separate into primitives with a slight overshoot: the outline becomes a circle, the arrow head backs off as a triangle, the knot drops away as a triangle.
 - Sound: faint creaks and UI ticks under the text, a low swell, a bit-crushed glitch with stutter at the reveal, blips as the shapes resolve and separate, then a quiet hum.
-- Text is Poppins Bold 60 px, centred, max width 880 px.
 
 ## How it is made
 - Two stills from Higgsfield (GPT Image 2.6): `assets/balloon.png` (high quality, 2k, 2 credits) and `assets/arrow.png` (medium, 2k, 1.75 credits). 3.75 credits in total.

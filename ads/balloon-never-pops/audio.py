@@ -119,7 +119,8 @@ place(creak(0.40, 70, 130, [(680, 1.0), (1350, 0.5)], 3.4), 9.4, 1.0, 0.1)
 def tick(f=2200, dur=0.05, g=0.12):
     kk = np.arange(int(dur * SR)) / SR
     return g * np.sin(2 * np.pi * f * kk) * np.exp(-kk / 0.008)
-place(tick(), T_TXT1, 1.0); place(tick(1900), T_TXT2, 1.0)
+for j, tp in enumerate((7.40, 8.05, 8.70, 9.30, 9.90, 10.55)):     # one soft tick per phrase
+    place(tick(2200 - 60 * j, g=0.10), tp, 1.0)
 # low swell into the reveal
 sw = (t > 9.6) & (t < T_REV)
 swell = np.sin(2 * np.pi * 55 * t) * 0.05 * np.clip((t - 9.6) / (T_REV - 9.6), 0, 1) ** 2 * sw

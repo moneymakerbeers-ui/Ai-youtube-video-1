@@ -66,5 +66,5 @@ def sheet(ts, name):
     sh.save(f'{HERE}/out/{name}')
 sheet([0.3, 1.0, 2.5, 4.0, 5.8, 6.9], 'contact_sheet.png')
 if fr.shape[0] > r.NF_MAIN:
-    sheet([7.5, 10.8, 11.35, 11.7, 12.3, 14.3], 'contact_sheet_reveal.png')
+    sheet([7.6, 8.3, 9.5, 10.7, 11.7, 14.3], 'contact_sheet_reveal.png')
 print('RESULT', 'FAILED: ' + ', '.join(fails) if fails else 'PASSED (mechanical checks)')

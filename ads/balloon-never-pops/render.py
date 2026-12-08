@@ -111,7 +111,7 @@ def camera(t):
     tx, ty = CAM_TX, 0.0
     if t > MAIN:
         # ease back to a reading framing that leaves room for the text at the top
-        e = ease_io((t - MAIN - 0.05) / 0.8)
+        e = ease_io((t - MAIN - 0.02) / 0.6)
         zr = 0.86
         z = z + (zr - z) * e
         tx = tx + (404.7 * (1 - zr) - tx) * e
@@ -474,19 +474,45 @@ def _text_block(img, lines, y0, color, alpha, rise):
     reg = img[yy:yy + hh]
     reg[:] = reg * (1 - m[..., None]) + color * m[..., None]
 
+# phrase-by-phrase caption: each phrase replaces the previous one (fast, but readable: >= 0.6 s each)
+PHRASES = [(7.40, "Did you know"), (8.05, "you've been watching"), (8.70, "this balloon"),
+           (9.30, "about to pop"), (9.90, "for 7 seconds\u2026"), (10.55, "\u2026while this balloon"),
+           (T_REV, "doesn't exist at all?")]
+PH_FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 80)
+PH_LH, PH_CY, PH_W = 98, 400, 940
+T_IN, T_OUT = 0.10, 0.07
+
+def _phrase_layer(text):
+    lines = _wrap(text, PH_FONT, PH_W)
+    hh = PH_LH * len(lines) + 60
+    layer = Image.new('L', (W, hh), 0)
+    d = ImageDraw.Draw(layer)
+    for i, ln in enumerate(lines):
+        d.text((W / 2, 30 + PH_LH * i + PH_LH / 2), ln, font=PH_FONT, fill=255, anchor='mm')
+    return layer
+
+_PH_CACHE = {}
 def draw_texts(img, t):
-    def appear(t0):
-        a = smoothstep(t0, t0 + 0.35, t)
-        return a, 18 * (1 - a)
-    a1, r1 = appear(T_TXT1)
-    _text_block(img, _L1, TXT_Y0, INK, a1, r1)
-    y2 = TXT_Y0 + TXT_LH * len(_L1) + 22
-    a2, r2 = appear(T_TXT2)
-    _text_block(img, _L2A, y2, INK, a2, r2)
-    y3 = y2 + TXT_LH * len(_L2A)
-    a3 = smoothstep(T_REV, T_REV + 0.18, t)
-    sc_rise = 10 * (1 - a3)
-    _text_block(img, _L2B, y3, RED, a3, sc_rise)
+    for k, (t0, text) in enumerate(PHRASES):
+        t1 = PHRASES[k + 1][0] if k + 1 < len(PHRASES) else 1e9
+        if not (t0 <= t < t1):
+            continue
+        e_in = 1 - (1 - min((t - t0) / T_IN, 1.0)) ** 3            # ease-out
+        e_out = smoothstep(t1 - T_OUT, t1, t)
+        alpha = e_in * (1 - e_out)
+        scale = 0.90 + 0.10 * e_in
+        rise = 14 * (1 - e_in) - 12 * e_out
+        if text not in _PH_CACHE:
+            _PH_CACHE[text] = _phrase_layer(text)
+        layer = _PH_CACHE[text]
+        if scale != 1.0:
+            layer = layer.resize((max(1, int(layer.width * scale)), max(1, int(layer.height * scale))), Image.LANCZOS)
+        m = np.asarray(layer, np.float32) / 255.0 * alpha
+        hh, ww = m.shape
+        x0 = int(round(W / 2 - ww / 2)); y0 = int(round(PH_CY - hh / 2 + rise))
+        reg = img[y0:y0 + hh, x0:x0 + ww]
+        color = RED if k == len(PHRASES) - 1 else INK
+        reg[:] = reg * (1 - m[..., None]) + color * m[..., None]
     return img
 
 # ---------- geometry of the frozen scene at the reveal, in output px ----------
