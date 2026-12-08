@@ -30,7 +30,8 @@ SENTENCES = [
     ("and we cover all of marketing psychology.", 5, 360, 'brand'),
 ]
 COMMA_PAUSE, END_PAUSE, HOLD_NUMBER, HOLD_BRAND = 3, 6, 4, 12
-END_CARD = 54                                  # frames of the gold end card
+END_CARD = 81                                  # frames of the gold end card (+ 'Follow our page')
+T_CTA = 20                                     # end-card frame at which 'Follow our page' pops in
 
 def _orp(word):
     letters = [i for i, c in enumerate(word) if c.isalnum() or c == "'"]

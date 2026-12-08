@@ -203,6 +203,8 @@ place(chord(f_brand, f_end - f_brand + 0.2, notes, 0.125), f_brand, 1.0)
 place(chord(f_end, DUR - f_end, notes, 0.16, 0.12), f_end, 1.0)
 for j in range(5):                                                       # sparkle as the shine crosses
     place(blip(1760 * 2 ** (j / 12 * 2), 0.25, 0.05), f_end + (10 + 4 * j) / FPS, 1.0, -0.4 + 0.2 * j)
+place(blip(988, 0.16, 0.16), f_end + TL.T_CTA / FPS, 1.0)                # 'Follow our page' pops in
+place(blip(1319, 0.20, 0.12), f_end + (TL.T_CTA + 3) / FPS, 1.0)
 
 # master: gentle high-pass, normalise, fade the very last 15 ms so the loop point does not click
 mix = np.stack([L, R], 1)

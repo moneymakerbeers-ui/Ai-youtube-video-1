@@ -866,6 +866,31 @@ def entry_at(fi):
             return e
     return SCHED[-1]
 
+CTA_FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 60)
+CTA_TEXT, CTA_Y = 'Follow our page', FIX_Y + 290
+def draw_cta(img, k):
+    """red pill button with white text, pops in with a small overshoot"""
+    if k < 0:
+        return img
+    a = ease_io(k / 6.0)
+    sc = 0.6 + 0.4 * ease_out_back(k / 9.0, 1.6)
+    tw = CTA_FONT.getlength(CTA_TEXT)
+    pw, ph = (tw + 110) * sc, 112 * sc
+    S = 2
+    pill = Image.new('L', (W * S, 300 * S), 0); dp = ImageDraw.Draw(pill)
+    dp.rounded_rectangle([S * (W / 2 - pw / 2), S * (150 - ph / 2), S * (W / 2 + pw / 2), S * (150 + ph / 2)],
+                         radius=S * ph / 2, fill=255)
+    pill = pill.resize((W, 300), Image.LANCZOS)
+    f = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', max(8, int(round(60 * sc))))
+    txt = Image.new('L', (W, 300), 0)
+    ImageDraw.Draw(txt).text((W / 2, 150 + 3 * sc), CTA_TEXT, font=f, fill=255, anchor='mm')
+    mp = (np.asarray(pill, np.float32) / 255.0 * a)[..., None]
+    mt = (np.asarray(txt, np.float32) / 255.0 * a)[..., None]
+    reg = img[CTA_Y - 150:CTA_Y + 150]
+    reg[:] = reg * (1 - mp) + RED * mp
+    reg[:] = reg * (1 - mt) + 255.0 * mt
+    return img
+
 def render_rsvp(fi):
     t = fi / FPS
     img = np.full((H, W, 3), 255.0, np.float32)
@@ -887,6 +912,7 @@ def render_rsvp(fi):
         if rl > 1:
             y = int(FIX_Y + 138)
             img[y:y + 4, int(W / 2 - rl):int(W / 2 + rl)] = np.array(GOLD[1], np.float32)
+        img = draw_cta(img, k - TL.T_CTA)
     elif e['word']:
         size = BRAND_SIZE if e['kind'] == 'brand' else RS_SIZE
         img = draw_word(img, e['word'], e['orp'], e['kind'], size)

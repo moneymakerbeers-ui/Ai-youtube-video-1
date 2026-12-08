@@ -100,5 +100,5 @@ sheet([0.3, 1.0, 2.5, 4.0, 5.8, 6.9], 'contact_sheet.png')
 if fr.shape[0] > r.NF_MAIN:
     sheet([7.5, 8.5, 9.5, 10.5, 11.0, 12.4], 'contact_sheet_reveal.png')
     sheet([12.85, 13.5, 15.85, 18.5, 20.35, 21.7], 'contact_sheet_reading.png')
-    sheet([22.9, 23.85, 25.2, 25.6, 26.2, 27.1], 'contact_sheet_brand.png')
+    sheet([23.85, 25.2, 25.6, 26.2, 26.3, r.DUR - 0.05], 'contact_sheet_brand.png')
 print('RESULT', 'FAILED: ' + ', '.join(fails) if fails else 'PASSED (mechanical checks)')
