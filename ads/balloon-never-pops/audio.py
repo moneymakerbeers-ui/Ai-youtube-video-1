@@ -3,7 +3,8 @@
 import numpy as np, os, wave
 from scipy.signal import butter, sosfilt, sosfiltfilt
 
-SR, DUR = 48000, 7.0
+SR, DUR = 48000, 14.5
+T_TXT1, T_TXT2, T_REV, T_PRIM = 7.15, 10.55, 11.25, 12.55
 N = int(SR * DUR)
 t = np.arange(N) / SR
 rng = np.random.default_rng(7)
@@ -93,7 +94,7 @@ for i, b in enumerate(beats):
     place(lp(thud(60, 0.16, 0.7), 300), b + 0.17 * min(1, 0.6 + ib), g)
 
 # 6) near silence from 5.5: faint room tone + latex creaks (stick-slip pulses through resonances)
-room = lp(rng.normal(0, 1, N), 1500) * 0.0016 * (t >= 5.5)
+room = lp(rng.normal(0, 1, N), 1500) * 0.0016 * (t >= 5.5) * (t < T_REV + 0.05)
 L += room; R += room
 def creak(dur, rate0, rate1, f_res, g):
     n = int(dur * SR); kk = np.arange(n) / SR
@@ -108,6 +109,47 @@ place(creak(0.42, 55, 120, [(620, 1.0), (1150, 0.6), (2300, 0.25)], 6.0), 5.62, 
 place(creak(0.30, 90, 60, [(700, 1.0), (1400, 0.5)], 5.0), 6.08, 1.0, -0.05)
 place(creak(0.50, 40, 140, [(560, 1.0), (1050, 0.7), (2100, 0.3)], 6.5), 6.33, 1.0, 0.15)
 place(creak(0.22, 120, 160, [(820, 1.0), (1650, 0.4)], 3.5), 6.70, 1.0, 0.0)
+
+
+# ---------------- continuation ----------------
+# faint creaks while the question is on screen
+place(creak(0.35, 50, 110, [(600, 1.0), (1200, 0.5)], 3.0), 7.9, 1.0, -0.1)
+place(creak(0.40, 70, 130, [(680, 1.0), (1350, 0.5)], 3.4), 9.4, 1.0, 0.1)
+# soft UI tick as each text line appears
+def tick(f=2200, dur=0.05, g=0.12):
+    kk = np.arange(int(dur * SR)) / SR
+    return g * np.sin(2 * np.pi * f * kk) * np.exp(-kk / 0.008)
+place(tick(), T_TXT1, 1.0); place(tick(1900), T_TXT2, 1.0)
+# low swell into the reveal
+sw = (t > 9.6) & (t < T_REV)
+swell = np.sin(2 * np.pi * 55 * t) * 0.05 * np.clip((t - 9.6) / (T_REV - 9.6), 0, 1) ** 2 * sw
+L += swell; R += swell
+# glitch at the reveal: bit-crushed downward sweep with stutter
+n = int(0.32 * SR); kk = np.arange(n) / SR
+sweep = np.sign(np.sin(2 * np.pi * np.cumsum(1400 * np.exp(-kk / 0.09) + 70) / SR))
+noise = rng.normal(0, 1, n)
+g_ = 0.55 * sweep + 0.45 * noise
+hold = 12                                          # sample-rate reduction
+g_ = np.repeat(g_[::hold], hold)[:n]
+g_ = np.round(g_ * 6) / 6                          # bit crush
+g_ *= np.exp(-kk / 0.16) * np.minimum(kk / 0.003, 1)
+gl = np.zeros(int(0.45 * SR))
+for j, off in enumerate((0.0, 0.07, 0.13)):        # stutter
+    seg = g_[:int(0.06 * SR)] if j < 2 else g_
+    i0 = int(off * SR); gl[i0:i0 + len(seg)] += seg[:len(gl) - i0] * (0.8 if j < 2 else 1.0)
+place(lp(gl, 6000), T_REV, 0.22, 0.0)
+# clean digital blip as the vectors resolve, then three blips as shapes snap apart
+def blip(f, dur=0.12, g=0.18):
+    kk = np.arange(int(dur * SR)) / SR
+    return g * (np.sin(2 * np.pi * f * kk) + 0.2 * np.sin(4 * np.pi * f * kk)) * np.exp(-kk / 0.035) * np.minimum(kk / 0.002, 1)
+place(blip(660, 0.18, 0.22), T_REV + 0.32, 1.0)
+for j, f_ in enumerate((880, 1175, 1320)):
+    place(blip(f_), T_PRIM + 0.08 + 0.1 * j, 1.0, (-0.3, 0.0, 0.3)[j])
+# quiet digital hum to the end
+hm = (t >= T_REV + 0.3)
+hum = (np.sin(2 * np.pi * 110 * t) + 0.5 * np.sin(2 * np.pi * 165 * t) + 0.25 * np.sin(2 * np.pi * 220 * t))
+hum *= 0.035 * np.clip((t - T_REV - 0.3) / 0.6, 0, 1) * np.clip((DUR - t) / 0.8, 0, 1) * hm
+L += hum; R += hum
 
 # master: gentle high-pass, normalise, fade the very last 15 ms so the loop point does not click
 mix = np.stack([L, R], 1)

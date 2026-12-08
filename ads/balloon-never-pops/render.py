@@ -6,8 +6,11 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.interpolate import PchipInterpolator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-W, H, FPS, DUR = 1080, 1920, 30, 7.0
+W, H, FPS = 1080, 1920, 30
+MAIN = 7.0                     # the original never-pops ad
+DUR = 14.5                     # + the reveal continuation
 NF = int(round(FPS * DUR))
+NF_MAIN = int(round(FPS * MAIN))
 SS = 1.5                       # supersample factor of the working canvas
 CW, CH = int(W * SS), int(H * SS)
 
@@ -50,7 +53,7 @@ def dent_depth(t):
         return 0.0
     d = DMAX * (1 - math.exp(-(t - T_IMP) / TAU))
     # peak tension shiver (tiny, high frequency)
-    env = smoothstep(5.4, 5.8, t) * (1 - smoothstep(6.5, 6.9, t))
+    env = smoothstep(5.4, 5.8, t) * (1 - smoothstep(6.5, 6.9, t)) + 0.5 * smoothstep(7.6, 8.2, t) * (1 - smoothstep(10.8, 11.2, t))
     d += 0.35 * env * math.sin(2 * math.pi * 21 * t) * math.sin(2 * math.pi * 3.3 * t)
     return d
 
@@ -104,8 +107,15 @@ def camera(t):
         return None
     if t <= T_IMP:
         return Z0, CAM_TX, 0.0          # static during the flight: the arrow does the moving
-    z = Z0 + (ZMAX - Z0) * ease_io((t - T_IMP) / (DUR - T_IMP - 0.25))
+    z = Z0 + (ZMAX - Z0) * ease_io((t - T_IMP) / (MAIN - T_IMP - 0.25))
     tx, ty = CAM_TX, 0.0
+    if t > MAIN:
+        # ease back to a reading framing that leaves room for the text at the top
+        e = ease_io((t - MAIN - 0.05) / 0.8)
+        zr = 0.86
+        z = z + (zr - z) * e
+        tx = tx + (404.7 * (1 - zr) - tx) * e
+        ty = 150.0 * e
     u = t - T_IMP
     if u < 0.28:
         env = smoothstep(0.0, 0.025, u) * (1 - u / 0.28) ** 2
@@ -136,14 +146,17 @@ def counter_text(mm):
 
 FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 118)
 DIGW = 72.0   # tabular cell for digits (Poppins has no tnum feature)
-def draw_counter(img, t):
-    if t < T_HOOK:
-        return img
-    a = smoothstep(0.4, 0.47, t)
-    sc = 1.0 + 0.10 * (1 - a)
+def counter_layout(t):
     s = counter_text(counter_mm(t))
-    # tabular layout so the number does not jitter sideways
     adv = [DIGW if c.isdigit() else FONT.getlength(c) for c in s]
+    return s, adv
+
+def draw_counter(img, t, alpha=1.0):
+    if t < T_HOOK or alpha <= 0:
+        return img
+    a = smoothstep(0.4, 0.47, t) * alpha
+    sc = 1.0 + 0.10 * (1 - smoothstep(0.4, 0.47, t))
+    s, adv = counter_layout(t)   # tabular layout so the number does not jitter sideways
     tw = sum(adv)
     pad = 40
     layer = Image.new('L', (int(tw) + 2 * pad, 220), 0)
@@ -356,7 +369,7 @@ SHUTTER = 0.8 / FPS
 
 # final tip screen position (for the loop) -> hook framing
 def _final_tip_screen():
-    t = (NF - 1) / FPS
+    t = (NF_MAIN - 1) / FPS
     d = dent_depth(t)
     z, tx, ty = camera(t)
     sx, sy = wobble(t)
@@ -377,8 +390,8 @@ def white_lift(o):
     s = smoothstep(249.0, 253.5, v)
     return v + (255 - v) * s
 
-def render_frame(fi):
-    t = fi / FPS
+def render_main(t):
+    """photoreal scene (no overlays), RGB float"""
     if t < T_HOOK:
         # extreme close-up of the tip, release, arrow leaves frame to the right
         canvas = np.full((CH, CW, 3), 255.0, np.float32)
@@ -405,7 +418,7 @@ def render_frame(fi):
         if t <= T_IMP:
             def fn(tt):
                 x = float(np.interp(tt, FL_T, FL_X)) if tt <= T_IMP else XC_W + dent_depth(tt)
-                zz, txx, _ = camera(min(max(tt, T_HOOK), DUR))
+                zz, txx, _ = camera(min(max(tt, T_HOOK), MAIN))
                 return SS * (zz * (x - PIV[0]) + PIV[0] + txx)
             mb = blur_positions(fn, t, SHUTTER)
             draw_arrow(warped, None, SS * (z * (YC_W - PIV[1]) + PIV[1] + ty), AS * SS * z, mb=mb)
@@ -414,9 +427,290 @@ def render_frame(fi):
             draw_arrow(warped, z * ax + M[0, 2], z * ay + M[1, 2], AS * SS * z, vib=arrow_vib(t) * z)
         out = cv2.resize(warped, (W, H), interpolation=cv2.INTER_AREA)
     out = white_lift(out)
-    out = out[..., ::-1].copy()          # BGR -> RGB
-    out = draw_counter(out, t)
-    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
+    return out[..., ::-1].copy()          # BGR -> RGB
+
+
+# =====================================================================================
+# CONTINUATION (7.0 s -> 14.5 s): on-screen question, then the scene turns into
+# simple computer shapes at the words "doesn't exist at all?"
+# =====================================================================================
+T_TXT1, T_TXT2, T_REV = 7.15, 10.55, 11.25     # text line 1, line 2a, line 2b + reveal
+T_VEC = T_REV + 0.30                            # pixelation done -> vector shapes resolve
+T_PRIM = 12.55                                  # shapes separate into primitives
+TXT_FONT = ImageFont.truetype(f'{HERE}/font/Poppins-Bold.ttf', 60)
+TXT_W, TXT_CX, TXT_Y0, TXT_LH = 880, 540, 196, 76
+INK = np.array([20, 20, 20], np.float32)
+RED = np.array([0xE1, 0x00, 0x00], np.float32)
+BLUE = (255, 123, 30)            # BGR for cv2 drawing (#1E7BFF)
+P1 = "Did you know you've been watching this balloon about to pop for 7 seconds…"
+P2A = "…while this balloon"
+P2B = "doesn't exist at all?"
+
+def _wrap(text, font, width):
+    words, lines, cur = text.split(), [], ''
+    for w_ in words:
+        tryl = (cur + ' ' + w_).strip()
+        if font.getlength(tryl) <= width or not cur:
+            cur = tryl
+        else:
+            lines.append(cur); cur = w_
+    lines.append(cur)
+    return lines
+
+_L1 = _wrap(P1, TXT_FONT, TXT_W)
+_L2A = _wrap(P2A, TXT_FONT, TXT_W)
+_L2B = _wrap(P2B, TXT_FONT, TXT_W)
+
+def _text_block(img, lines, y0, color, alpha, rise):
+    if alpha <= 0:
+        return
+    hh = TXT_LH * len(lines) + 40
+    layer = Image.new('L', (W, hh), 0)
+    d = ImageDraw.Draw(layer)
+    for i, ln in enumerate(lines):
+        d.text((TXT_CX, 20 + TXT_LH * i + TXT_LH / 2), ln, font=TXT_FONT, fill=255, anchor='mm')
+    m = np.asarray(layer, np.float32) / 255.0 * alpha
+    yy = int(round(y0 - 20 + rise))
+    reg = img[yy:yy + hh]
+    reg[:] = reg * (1 - m[..., None]) + color * m[..., None]
+
+def draw_texts(img, t):
+    def appear(t0):
+        a = smoothstep(t0, t0 + 0.35, t)
+        return a, 18 * (1 - a)
+    a1, r1 = appear(T_TXT1)
+    _text_block(img, _L1, TXT_Y0, INK, a1, r1)
+    y2 = TXT_Y0 + TXT_LH * len(_L1) + 22
+    a2, r2 = appear(T_TXT2)
+    _text_block(img, _L2A, y2, INK, a2, r2)
+    y3 = y2 + TXT_LH * len(_L2A)
+    a3 = smoothstep(T_REV, T_REV + 0.18, t)
+    sc_rise = 10 * (1 - a3)
+    _text_block(img, _L2B, y3, RED, a3, sc_rise)
+    return img
+
+# ---------- geometry of the frozen scene at the reveal, in output px ----------
+def _cam_affine(t):
+    z, tx, ty = camera(t)
+    return z, SS * ((1 - z) * PIV[0] + tx), SS * ((1 - z) * PIV[1] + ty)
+
+def _canvas_to_screen(xc, yc, t, wob):
+    z, mx, my = _cam_affine(t)
+    xw, yw = wob_fwd(xc, yc, wob)
+    return (z * xw + mx) / SS, (z * yw + my) / SS
+
+def _src_to_canvas(xs, ys):
+    return (xs - B_CX) / S_SRC + BCX_C, (ys - B_YC) / S_SRC + BCY_C
+
+def _resample(pts, n):
+    d = np.sqrt(((np.diff(pts, axis=0, append=pts[:1])) ** 2).sum(1))
+    cum = np.concatenate([[0], np.cumsum(d)])
+    tt = np.linspace(0, cum[-1], n, endpoint=False)
+    closed = np.vstack([pts, pts[:1]])
+    return np.stack([np.interp(tt, cum, closed[:, 0]), np.interp(tt, cum, closed[:, 1])], 1)
+
+def _build_geometry():
+    t = T_REV
+    dc = dent_depth(t) * SS
+    sx, sy = wobble(t)
+    wob = (sx, sy, BCX_C, BCY_C + 40 * SS)
+    m8 = (_srcmask > 0.5).astype(np.uint8)
+    cs, _ = cv2.findContours(m8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    c = max(cs, key=cv2.contourArea)[:, 0, :].astype(np.float64)
+    c = _resample(c, 1400)
+    xc, yc = _src_to_canvas(c[:, 0], c[:, 1])
+    Wc, L, r0 = dent_params(dc)
+    xc = xc + dc * f_prof(yc - YC_C, dc) * g_prof(xc - XC_C, L)
+    X, Y = _canvas_to_screen(xc, yc, t, wob)
+    sil = _resample(np.stack([X, Y], 1), 480)
+    # circle target: body centre / radius of the undeformed balloon
+    cxs, cys = _canvas_to_screen(*_src_to_canvas(B_CX, 892.0), t, wob)
+    z = camera(t)[0]
+    R = (BAL_W_SRC / 2) * BS * z
+    ang = np.arctan2(sil[:, 1] - cys, sil[:, 0] - cxs)
+    circ = np.stack([cxs + R * np.cos(ang), cys + R * np.sin(ang)], 1)
+    # water line (source y ~ 455)
+    _, wy = _canvas_to_screen(*_src_to_canvas(B_CX, 455.0), t, wob)
+    # knot (source)
+    knot = np.array([_canvas_to_screen(*_src_to_canvas(x_, y_), t, wob) for x_, y_ in
+                     ((1012, 1650), (966, 1772), (1058, 1772))])
+    # arrow tip on screen
+    ax, ay = _canvas_to_screen(XC_C + dc, YC_C, t, wob)
+    nodes = cv2.approxPolyDP(sil.astype(np.float32).reshape(-1, 1, 2), 5.0, True)[:, 0, :]
+    node_idx = [int(np.argmin(((sil - n) ** 2).sum(1))) for n in nodes]
+    return dict(sil=sil, circ=circ, c=(cxs, cys), R=R, wy=wy, knot=knot, tip=(ax, ay), node_idx=node_idx)
+
+_GEO = None
+def geo():
+    global _GEO
+    if _GEO is None:
+        _GEO = _build_geometry()
+    return _GEO
+
+_BASE = {}
+def base_at_reveal():
+    if 'img' not in _BASE:
+        _BASE['img'] = render_main(T_REV)
+    return _BASE['img']
+
+def ease_out_back(x, k=1.4):
+    x = min(max(x, 0.0), 1.0)
+    return 1 + (k + 1) * (x - 1) ** 3 + k * (x - 1) ** 2
+
+def mosaic(img, b):
+    if b <= 1.01:
+        return img
+    sw, sh = max(1, int(round(W / b))), max(1, int(round(H / b)))
+    small = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_AREA)
+    return cv2.resize(small, (W, H), interpolation=cv2.INTER_NEAREST)
+
+def shift_x(ch, off):
+    o = int(round(off))
+    if o == 0:
+        return ch
+    out = np.full_like(ch, 255.0)
+    if o > 0: out[:, o:] = ch[:, :-o]
+    else: out[:, :o] = ch[:, -o:]
+    return out
+
+V = 2                                            # vector supersampling
+def _P(p):                                       # float px -> cv2 shifted int points at V x
+    return np.round(np.asarray(p) * V * 16).astype(np.int32)
+
+def _grid_layer(alpha):
+    g = np.full((H, W), 1.0, np.float32)
+    if alpha > 0:
+        g[::54, :] -= 0.045 * alpha; g[:, ::54] -= 0.045 * alpha
+    return g
+
+def render_vectors(t):
+    G = geo()
+    u = t - T_VEC
+    draw = min(max(u / 0.38, 0.0), 1.0)                       # stroke draw-on
+    m = ease_out_back((t - T_PRIM) / 0.75, 1.2) if t > T_PRIM else 0.0   # morph to primitives
+    mm = min(max(m, 0.0), 1.0)
+    cv_ = np.full((H * V, W * V, 3), 255, np.uint8)
+    # outline: silhouette -> circle
+    poly = G['sil'] * (1 - m) + G['circ'] * m
+    # fills: body + water (below the water line), drawn with masks at V x
+    body = np.zeros((H * V, W * V), np.uint8)
+    cv2.fillPoly(body, [_P(poly)], 255, cv2.LINE_AA, shift=4)
+    wy = G['wy']
+    water = body.copy(); water[:int(wy * V)] = 0
+    fill_a = smoothstep(0.15, 0.8, draw)
+    for msk, col in ((body, (248, 244, 241)), (water, (246, 233, 219))):
+        a = (msk.astype(np.float32) / 255.0 * fill_a)[..., None]
+        cv_[:] = (cv_ * (1 - a) + np.array(col, np.float32) * a).astype(np.uint8)
+    # outline stroke with draw-on along arc length
+    n = len(poly); k = int(n * draw)
+    if k > 1:
+        pts = _P(np.vstack([poly[:k], poly[:1]]) if k >= n else poly[:k])
+        cv2.polylines(cv_, [pts], k >= n, (26, 26, 26), 3 * V, cv2.LINE_AA, shift=4)
+    # water line (a straight chord)
+    if draw > 0.5:
+        inside = np.where(np.abs(poly[:, 1] - wy) < 3.0)[0]
+        if len(inside) >= 2:
+            xl, xr = poly[inside, 0].min(), poly[inside, 0].max()
+            a_w = smoothstep(0.5, 0.9, draw)
+            col = tuple(int(255 - (255 - c_) * a_w) for c_ in (200, 150, 90))
+            cv2.line(cv_, tuple(_P((xl + 4, wy))), tuple(_P((xr - 4, wy))), col, 3 * V, cv2.LINE_AA, shift=4)
+    # knot -> triangle that drops away from the circle
+    kn = G['knot']
+    cx, cy = G['c']; R = G['R']
+    tri_t = np.array([[cx, cy + R + 34], [cx - 30, cy + R + 86], [cx + 30, cy + R + 86]])
+    tri = kn * (1 - mm) + tri_t * mm
+    if draw > 0.3:
+        cv2.polylines(cv_, [_P(tri)], True, (26, 26, 26), 3 * V, cv2.LINE_AA, shift=4)
+    # arrow -> line + triangle; on morph the triangle backs off the (now round) balloon
+    ax, ay = G['tip']
+    apex_x = ax * (1 - mm) + (cx - R - 30) * mm
+    head = np.array([[apex_x, ay], [apex_x - 54, ay - 19], [apex_x - 54, ay + 19]])
+    gap = 22 * mm
+    shaft_end = apex_x - 54 - gap
+    shaft_len = int(min(1.0, draw * 1.6) * (shaft_end + 20))
+    if shaft_len > 2:
+        cv2.line(cv_, tuple(_P((-20, ay))), tuple(_P((-20 + shaft_len, ay))), (26, 26, 26), 5 * V, cv2.LINE_AA, shift=4)
+    if draw > 0.2:
+        cv2.fillPoly(cv_, [_P(head)], (26, 26, 26), cv2.LINE_AA, shift=4)
+    # selection box + editing nodes (vector-editor look)
+    node_a = smoothstep(0.75, 1.0, draw)
+    if node_a > 0:
+        def node(p, size=6):
+            x_, y_ = p
+            cv2.rectangle(cv_, tuple(_P((x_ - size, y_ - size))), tuple(_P((x_ + size, y_ + size))), (255, 255, 255), -1, cv2.LINE_AA, shift=4)
+            cv2.rectangle(cv_, tuple(_P((x_ - size, y_ - size))), tuple(_P((x_ + size, y_ + size))), BLUE, 2 * V, cv2.LINE_AA, shift=4)
+        # outline nodes fade into the 4 circle quadrant nodes
+        if mm < 0.5:
+            for i in G['node_idx']:
+                node(poly[i], 5)
+        else:
+            for a_ in (0, np.pi / 2, np.pi, 1.5 * np.pi):
+                node((cx + R * np.cos(a_), cy + R * np.sin(a_)), 6)
+        for p in head: node(p, 5)
+        for p in tri: node(p, 5)
+        x1, y1 = poly[:, 0].min() - 14, poly[:, 1].min() - 14
+        x2, y2 = poly[:, 0].max() + 14, poly[:, 1].max() + 14
+        cv2.rectangle(cv_, tuple(_P((x1, y1))), tuple(_P((x2, y2))), BLUE, 2 * V, cv2.LINE_AA, shift=4)
+        for hx in (x1, (x1 + x2) / 2, x2):
+            for hy in (y1, (y1 + y2) / 2, y2):
+                if hx == (x1 + x2) / 2 and hy == (y1 + y2) / 2:
+                    continue
+                node((hx, hy), 7)
+    out = cv2.resize(cv_, (W, H), interpolation=cv2.INTER_AREA).astype(np.float32)[..., ::-1]   # BGR->RGB
+    # faint canvas grid only where the background is white
+    g = _grid_layer(smoothstep(T_VEC, T_VEC + 0.5, t))
+    white = (out.min(2) > 252)[..., None]
+    out = np.where(white, out * g[..., None], out)
+    return out
+
+def draw_counter_blocks(img, t, a):
+    """the counter's glyphs become red placeholder blocks"""
+    if a <= 0:
+        return img
+    s, adv = counter_layout(t)
+    tw = sum(adv); x = 540 - tw / 2
+    layer = Image.new('L', (W * 2, 300 * 2), 0); d = ImageDraw.Draw(layer)
+    for c, w_ in zip(s, adv):
+        if c != ' ':
+            bb = FONT.getbbox(c, anchor='lm')
+            cw = FONT.getlength(c); gx = x + (w_ - cw) / 2
+            x1, x2 = gx + bb[0] + 3, gx + bb[2] - 3
+            y1, y2 = (-34 if c != '.' else 20), 40
+            if c in 'mc': y1 = -20
+            d.rounded_rectangle([x1 * 2, (150 + y1) * 2, x2 * 2, (150 + y2) * 2], radius=12, fill=255)
+        x += w_
+    layer = layer.resize((W, 300), Image.LANCZOS)
+    m = np.asarray(layer, np.float32) / 255.0 * a
+    reg = img[1640 - 150:1640 + 150]
+    reg[:] = reg * (1 - m[..., None]) + RED * m[..., None]
+    return img
+
+def render_frame_full(t):
+    if t < T_REV:
+        img = render_main(t)
+        img = draw_counter(img, t)
+    else:
+        u = t - T_REV
+        base = base_at_reveal()
+        if u < 0.30:
+            e = (u / 0.30) ** 2
+            b = 1 + 47 * e
+            img = mosaic(base, b)
+            off = 7 * math.sin(math.pi * u / 0.30)
+            img = np.stack([shift_x(img[..., 0], off), img[..., 1], shift_x(img[..., 2], -off)], 2)
+        elif u < 0.56:
+            a = ease_io((u - 0.30) / 0.26)
+            img = mosaic(base, 48) * (1 - a) + render_vectors(t) * a
+        else:
+            img = render_vectors(t)
+        ca = ease_io((u - 0.04) / 0.30)
+        img = draw_counter(img, min(t, MAIN), 1 - ca)
+        img = draw_counter_blocks(img, min(t, MAIN), ca)
+    img = draw_texts(img, t)
+    return np.clip(img + 0.5, 0, 255).astype(np.uint8)
+
+def render_frame(fi):
+    return render_frame_full(fi / FPS)
 
 if __name__ == '__main__':
     cv2.setNumThreads(1)
